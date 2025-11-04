@@ -11,9 +11,9 @@ use Illuminate\Validation\Rule;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 use App\Mail\TicketConfirmationMail;
 use Illuminate\Support\Facades\Mail;
-use Endroid\QrCode\Builder\Builder;
-use Endroid\QrCode\Writer\PngWriter;
-use Illuminate\Support\Facades\Storage;
+use Picqer\Barcode\BarcodeGeneratorPNG;
+use Picqer\Barcode\BarcodeGeneratorHTML;
+use Picqer\Barcode\BarcodeGeneratorSVG;
 
 class RegistrationController extends Controller
 {
@@ -38,138 +38,93 @@ class RegistrationController extends Controller
             'phone' => 'required|string|max:20',
         ]);
 
-        $qrCodeString = 'ICA-' . strtoupper(Str::random(3)) . '-' . rand(1000, 9999);
+        // Generate barcode number (lebih pendek dari QR code)
+        $barcodeNumber = 'ICA' . date('ym') . rand(1000, 9999);
 
         $registration = Registration::create([
             'event_id' => $event->id,
             'name' => $validated['name'],
             'email' => $validated['email'],
             'phone' => $validated['phone'],
-            'qr_code' => $qrCodeString,
+            'qr_code' => $barcodeNumber, // Simpan sebagai barcode number
         ]);
 
         try {
-            $qrCodePng = QrCode::format('png')
-                ->size(300)
-                ->margin(4) // ✅ Increased margin
-                ->errorCorrection('H') // ✅ High error correction
-                ->backgroundColor(255, 255, 255)
-                ->color(0, 0, 0)
-                ->generate($qrCodeString);
+            // GENERATE BARCODE (seperti di kemasan produk)
+            $generator = new BarcodeGeneratorPNG();
+            
+            // Pilih tipe barcode:
+            // - CODE_128: Serbaguna, bisa encode huruf dan angka
+            // - CODE_39: Hanya angka dan huruf kapital
+            // - EAN_13: Seperti di produk retail
+            $barcodePng = $generator->getBarcode($barcodeNumber, $generator::TYPE_CODE_128, 3, 70);
 
-            Log::info('🎯 QR CODE GENERATED: ' . $qrCodeString . ' | Length: ' . strlen($qrCodeString));
+            Log::info('🎯 BARCODE GENERATED: ' . $barcodeNumber);
 
-            // Simpan QR code sebagai file
-            $qrFilename = 'qrcode-' . $qrCodeString . '.png';
-            $qrPath = storage_path('app/public/' . $qrFilename);
+            // Simpan barcode sebagai file
+            $barcodeFilename = 'barcode-' . $barcodeNumber . '.png';
+            $barcodePath = storage_path('app/public/' . $barcodeFilename);
 
-            // Save QR code to file
-            file_put_contents($qrPath, $qrCodePng);
+            // Save barcode to file
+            file_put_contents($barcodePath, $barcodePng);
 
-            Log::info('🌀 QR Code PNG generated: ' . $qrPath);
+            Log::info('🌀 Barcode PNG generated: ' . $barcodePath);
 
-            // ✅ KIRIM EMAIL DENGAN ATTACHMENT
-            Mail::to($registration->email)->send(new TicketConfirmationMail($registration, $qrPath, $qrFilename));
+            // ✅ KIRIM EMAIL DENGAN BARCODE
+            Mail::to($registration->email)->send(new TicketConfirmationMail($registration, $barcodePath, $barcodeFilename));
 
-            Log::info('✅ EMAIL WITH QR ATTACHMENT SENT');
+            Log::info('✅ EMAIL WITH BARCODE ATTACHMENT SENT');
         } catch (\Exception $e) {
             Log::error('❌ EMAIL FAILED: ' . $e->getMessage());
-
-            // Fallback: kirim email dengan QR code external
-            $this->sendEmailWithExternalQR($registration);
+            // Fallback bisa menggunakan barcode HTML
         }
 
         return redirect()->route('registrations.success', $registration);
     }
 
-    // ✅ FALLBACK DENGAN QR CODE EXTERNAL
-    private function sendEmailWithExternalQR($registration)
-    {
-        try {
-            $qrData = urlencode($registration->qr_code);
-            $qrImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" . $qrData . "&format=png";
-
-            Log::info('🌀 Fallback: Using external QR API');
-
-            // Gunakan view yang sama tapi dengan parameter QR external
-            $emailContent = view('emails.ticket-confirmation', [
-                'registration' => $registration,
-                'event' => $registration->event,
-                'qrImageUrl' => $qrImageUrl, // Kirim URL QR external
-                'isFallback' => true // Flag untuk fallback
-            ])->render();
-
-            Mail::send([], [], function ($message) use ($registration, $emailContent) {
-                $message->to($registration->email)
-                    ->subject('Konfirmasi Pendaftaran - Indonesian Cat Association 2025')
-                    ->html($emailContent);
-            });
-
-            Log::info('✅ FALLBACK EMAIL WITH EXTERNAL QR SENT');
-        } catch (\Exception $e) {
-            Log::error('❌ FALLBACK EMAIL FAILED: ' . $e->getMessage());
-        }
-    }
     public function success(Registration $registration)
     {
-        // TAMPILKAN QR CODE DI PAGE
-        $qrImage = QrCode::size(200)->generate($registration->qr_code);
+        // Generate barcode untuk ditampilkan di halaman success
+        $generator = new BarcodeGeneratorHTML();
+        $barcodeHtml = $generator->getBarcode($registration->qr_code, $generator::TYPE_CODE_128, 3, 70);
 
-        return view('registrations.success', compact('registration', 'qrImage'));
+        return view('registrations.success', compact('registration', 'barcodeHtml'));
     }
 
-
-    public function downloadQRCode(Registration $registration)
+    public function downloadBarcode(Registration $registration)
     {
-        // Generate sebagai SVG tapi convert ke PNG via JavaScript
-        $qrImage = QrCode::size(300)->generate($registration->qr_code);
+        // Generate barcode PNG untuk download
+        $generator = new BarcodeGeneratorPNG();
+        $barcodePng = $generator->getBarcode($registration->qr_code, $generator::TYPE_CODE_128, 3, 70);
 
-        return view('registrations.download', compact('registration', 'qrImage'));
+        $filename = 'barcode-' . $registration->qr_code . '.png';
+
+        return response($barcodePng)
+            ->header('Content-Type', 'image/png')
+            ->header('Content-Disposition', 'attachment; filename="' . $filename . '"');
     }
 
-    public function showQRCode($qrCode)
+    public function showBarcode($barcodeNumber)
     {
-        // Cari registration berdasarkan QR code
-        $registration = Registration::where('qr_code', $qrCode)->firstOrFail();
+        $registration = Registration::where('qr_code', $barcodeNumber)->firstOrFail();
 
-        // Generate QR Code
-        $qrImage = QrCode::size(300)->generate($registration->qr_code);
+        $generator = new BarcodeGeneratorHTML();
+        $barcodeHtml = $generator->getBarcode($registration->qr_code, $generator::TYPE_CODE_128, 3, 70);
 
-        return view('qrcode.show', compact('registration', 'qrImage'));
-    }
-    public function verifyTicket(Request $request)
-    {
-        $registration = \App\Models\Registration::where('qr_code', $request->qr_code)->first();
-
-        if (!$registration) {
-            return redirect()->back()->with('error', 'Kode QR tidak ditemukan.');
-        }
-
-        if ($registration->is_checked_in) {
-            return redirect()->route('admin.dashboard')
-                ->with('info', 'Peserta ini sudah check-in sebelumnya.');
-        }
-
-        $registration->update([
-            'is_checked_in' => true,
-            'checked_in_at' => now(),
-        ]);
-
-        return redirect()->route('admin.dashboard')
-            ->with('success', 'Peserta berhasil check-in!');
+        return view('barcode.show', compact('registration', 'barcodeHtml'));
     }
 
     public function checkIn(Request $request)
     {
-        Log::info('🔍 SCAN ATTEMPT - QR Code: ' . $request->qr_code . ' - Scanner: ' . $request->ip());
+        Log::info('🔍 SCAN ATTEMPT - Barcode: ' . $request->barcode . ' - Scanner: ' . $request->ip());
 
-        $registration = Registration::with('event')->where('qr_code', $request->qr_code)->first();
+        $registration = Registration::with('event')->where('qr_code', $request->barcode)->first();
 
         if (!$registration) {
-            Log::warning('❌ SCAN FAILED - QR not found: ' . $request->qr_code);
+            Log::warning('❌ SCAN FAILED - Barcode not found: ' . $request->barcode);
             return response()->json([
                 'success' => false,
-                'message' => 'QR Code tidak ditemukan.'
+                'message' => 'Barcode tidak ditemukan.'
             ]);
         }
 
@@ -195,5 +150,15 @@ class RegistrationController extends Controller
             'message' => 'Check-in berhasil!',
             'registration' => $registration
         ]);
+    }
+
+    // Method untuk generate barcode SVG (alternatif)
+    public function generateBarcodeSVG($barcodeNumber)
+    {
+        $generator = new BarcodeGeneratorSVG();
+        $barcodeSvg = $generator->getBarcode($barcodeNumber, $generator::TYPE_CODE_128, 3, 70);
+        
+        return response($barcodeSvg)
+            ->header('Content-Type', 'image/svg+xml');
     }
 }

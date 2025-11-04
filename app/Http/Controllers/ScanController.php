@@ -18,29 +18,29 @@ class ScanController extends Controller
     public function verify(Request $request)
     {
         $request->validate([
-            'qr_code' => 'required|string|max:20' // ✅ Batasi panjang untuk security
+            'barcode' => 'required|string|max:20' // ✅ Ganti qr_code menjadi barcode
         ]);
 
         // ✅ LOGGING untuk debugging scanner
         Log::info('🔍 SCAN ATTEMPT', [
-            'qr_code' => $request->qr_code,
+            'barcode' => $request->barcode,
             'scanner_ip' => $request->ip(),
             'timestamp' => now()
         ]);
 
-        // ✅ NORMALIZE QR CODE (handle case sensitivity, trim spaces)
-        $normalizedQrCode = trim(strtoupper($request->qr_code));
+        // ✅ NORMALIZE BARCODE (handle case sensitivity, trim spaces)
+        $normalizedBarcode = trim(strtoupper($request->barcode));
         
         $registration = Registration::with('event')
-            ->where('qr_code', $normalizedQrCode)
+            ->where('qr_code', $normalizedBarcode) // Tetap pakai field qr_code di database
             ->first();
 
         if (!$registration) {
-            Log::warning('❌ SCAN FAILED - QR not found', ['qr_code' => $normalizedQrCode]);
+            Log::warning('❌ SCAN FAILED - Barcode not found', ['barcode' => $normalizedBarcode]);
             
             return response()->json([
                 'success' => false,
-                'message' => 'QR Code tidak valid! Peserta tidak terdaftar.'
+                'message' => 'Barcode tidak valid! Peserta tidak terdaftar.'
             ], 404);
         }
 
@@ -58,7 +58,7 @@ class ScanController extends Controller
             $checkedInBy = $registration->checked_in_by ?? 'System';
             
             Log::info('⚠️ DUPLICATE SCAN', [
-                'qr_code' => $normalizedQrCode,
+                'barcode' => $normalizedBarcode,
                 'previous_checkin' => $checkinTime
             ]);
 
@@ -73,14 +73,15 @@ class ScanController extends Controller
             $registration->update([
                 'is_checked_in' => true,
                 'checked_in_at' => now(),
-                'checked_in_by' => auth()->check() ? auth()->user()->name : 'Scanner', // ✅ Track who checked in
-                'checkin_method' => 'qr_scanner' // ✅ Track method
+                'checked_in_by' => auth()->check() ? auth()->user()->name : 'Barcode Scanner', // ✅ Track who checked in
+                'checkin_method' => 'barcode_scanner' // ✅ Track method
             ]);
 
             Log::info('✅ CHECK-IN SUCCESS', [
                 'registration_id' => $registration->id,
                 'name' => $registration->name,
-                'event' => $registration->event->name
+                'event' => $registration->event->name,
+                'barcode' => $normalizedBarcode
             ]);
 
             return response()->json([
@@ -93,13 +94,14 @@ class ScanController extends Controller
                     'event' => $registration->event->name,
                     'event_date' => $registration->event->date->format('d/m/Y'),
                     'checkin_time' => now()->format('H:i:s'),
-                    'ticket_type' => $registration->ticket_type ?? 'Regular' // ✅ Jika ada field ticket type
+                    'barcode_number' => $normalizedBarcode, // ✅ Tambahkan barcode number di response
+                    'ticket_type' => $registration->ticket_type ?? 'Regular'
                 ]
             ]);
 
         } catch (\Exception $e) {
             Log::error('❌ CHECK-IN ERROR', [
-                'qr_code' => $normalizedQrCode,
+                'barcode' => $normalizedBarcode,
                 'error' => $e->getMessage()
             ]);
 
@@ -114,16 +116,26 @@ class ScanController extends Controller
     public function apiVerify(Request $request)
     {
         // ✅ UNTUK SCANNER YANG MENGIRIM DATA VIA HTTP POST/GET
-        $qrCode = $request->get('data') ?? $request->get('qr_code') ?? $request->qr_code;
+        $barcodeData = $request->get('data') ?? $request->get('barcode') ?? $request->barcode;
         
-        if (!$qrCode) {
+        if (!$barcodeData) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'No QR code data received'
+                'message' => 'No barcode data received'
             ], 400);
         }
 
-        $request->merge(['qr_code' => $qrCode]);
+        $request->merge(['barcode' => $barcodeData]);
+        return $this->verify($request);
+    }
+
+    // ✅ MANUAL CHECK-IN BY BARCODE (Untuk backup)
+    public function manualCheckin(Request $request)
+    {
+        $request->validate([
+            'barcode' => 'required|string|max:20'
+        ]);
+
         return $this->verify($request);
     }
 
@@ -131,20 +143,20 @@ class ScanController extends Controller
     public function batchCheckin(Request $request)
     {
         $request->validate([
-            'qr_codes' => 'required|array',
-            'qr_codes.*' => 'string|max:20'
+            'barcodes' => 'required|array', // ✅ Ganti qr_codes menjadi barcodes
+            'barcodes.*' => 'string|max:20'
         ]);
 
         $results = [];
-        foreach ($request->qr_codes as $qrCode) {
-            $request->merge(['qr_code' => $qrCode]);
+        foreach ($request->barcodes as $barcode) {
+            $request->merge(['barcode' => $barcode]);
             $response = $this->verify($request);
-            $results[$qrCode] = json_decode($response->getContent(), true);
+            $results[$barcode] = json_decode($response->getContent(), true);
         }
 
         return response()->json([
             'success' => true,
-            'processed' => count($request->qr_codes),
+            'processed' => count($request->barcodes),
             'results' => $results
         ]);
     }
@@ -169,5 +181,24 @@ class ScanController extends Controller
             ->get();
 
         return view('scan.dashboard', compact('stats', 'recent_checkins'));
+    }
+
+    // ✅ SEARCH REGISTRATION BY NAME/EMAIL (Untuk backup)
+    public function search(Request $request)
+    {
+        $request->validate([
+            'search' => 'required|string|min:2'
+        ]);
+
+        $registrations = Registration::with('event')
+            ->where('name', 'like', '%' . $request->search . '%')
+            ->orWhere('email', 'like', '%' . $request->search . '%')
+            ->orWhere('qr_code', 'like', '%' . $request->search . '%') // Search by barcode number juga
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $registrations
+        ]);
     }
 }

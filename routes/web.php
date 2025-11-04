@@ -41,14 +41,14 @@ Route::prefix('scan')->group(function () {
     Route::get('/', [ScanController::class, 'index'])->name('scan.index');
     Route::post('/verify', [ScanController::class, 'verify'])->name('scan.verify');
     Route::get('/dashboard', [ScanController::class, 'dashboard'])->name('scan.dashboard');
+    Route::post('/manual-checkin', [ScanController::class, 'manualCheckin'])->name('scan.manual');
     Route::post('/batch-checkin', [ScanController::class, 'batchCheckin'])->name('scan.batch');
+    Route::post('/search', [ScanController::class, 'search'])->name('scan.search');
 });
 
-// ✅ API ROUTES UNTUK SCANNER HARDWARE
-Route::prefix('api/scan')->group(function () {
-    Route::post('/verify', [ScanController::class, 'apiVerify']); // Untuk HTTP scanner
-    Route::get('/verify', [ScanController::class, 'apiVerify']); // Untuk GET requests
-});
+// routes/api.php (untuk scanner hardware)
+Route::post('/scan/verify', [ScanController::class, 'apiVerify']);
+
 // Fallback untuk halaman yang tidak ada
 Route::fallback(function () {
     return redirect('/');
