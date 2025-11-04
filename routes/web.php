@@ -36,6 +36,19 @@ Route::middleware(['auth:admin'])->prefix('admin')->group(function () {
     Route::post('/check-in', action: [RegistrationController::class, 'checkIn'])->name('checkin');
 });
 
+// routes/web.php
+Route::prefix('scan')->group(function () {
+    Route::get('/', [ScanController::class, 'index'])->name('scan.index');
+    Route::post('/verify', [ScanController::class, 'verify'])->name('scan.verify');
+    Route::get('/dashboard', [ScanController::class, 'dashboard'])->name('scan.dashboard');
+    Route::post('/batch-checkin', [ScanController::class, 'batchCheckin'])->name('scan.batch');
+});
+
+// ✅ API ROUTES UNTUK SCANNER HARDWARE
+Route::prefix('api/scan')->group(function () {
+    Route::post('/verify', [ScanController::class, 'apiVerify']); // Untuk HTTP scanner
+    Route::get('/verify', [ScanController::class, 'apiVerify']); // Untuk GET requests
+});
 // Fallback untuk halaman yang tidak ada
 Route::fallback(function () {
     return redirect('/');

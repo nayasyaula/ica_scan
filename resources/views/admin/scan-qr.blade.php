@@ -228,21 +228,15 @@
             align-items: center;
             justify-content: center;
             min-height: 44px;
-            /* Minimum touch target size untuk mobile */
             touch-action: manipulation;
-            /* Improve touch responsiveness */
             -webkit-tap-highlight-color: transparent;
-            /* Remove blue tap highlight on iOS */
         }
 
         #start-scanner,
         #stop-scanner {
             min-height: 44px;
-            /* Minimum touch target size untuk mobile */
             touch-action: manipulation;
-            /* Improve touch responsiveness */
             -webkit-tap-highlight-color: transparent;
-            /* Remove blue tap highlight on iOS */
         }
 
         .btn-admin-primary {
@@ -327,23 +321,11 @@
             cursor: not-allowed;
         }
 
-        /* Improve scanner container for mobile */
-        #scanner-container {
-            position: relative;
-            margin: 20px 0;
-            min-height: 300px;
-            background: #000;
-            border-radius: 12px;
-            overflow: hidden;
-        }
-
         /* Scanner Area */
         #scanner-container {
             position: relative;
             margin: 20px 0;
             min-height: 300px;
-            /* Ensure enough space for scanner */
-
         }
 
         #reader {
@@ -355,16 +337,13 @@
             overflow: hidden;
             border: 2px solid rgba(212, 175, 55, 0.3);
             background: #000;
-            /* Fallback background */
             aspect-ratio: 4/3;
-            /* Maintain aspect ratio */
         }
 
         #reader video {
             width: 100%;
             height: 100%;
             object-fit: cover;
-            /* Ensure video fills container */
             border-radius: 10px;
         }
 
@@ -460,6 +439,12 @@
             color: white;
         }
 
+        .alert-warning {
+            background: rgba(255, 193, 7, 0.1);
+            border: 1px solid rgba(255, 193, 7, 0.3);
+            color: white;
+        }
+
         /* Participant Details */
         .participant-details {
             background: rgba(255, 255, 255, 0.05);
@@ -477,13 +462,36 @@
             color: #D4AF37;
         }
 
+        /* Scanner Hardware Status */
+        .scanner-hardware-active {
+            border-left: 4px solid #D4AF37 !important;
+            background: rgba(212, 175, 55, 0.05) !important;
+        }
+
+        .scanner-status-pulse {
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.7;
+            }
+
+            100% {
+                opacity: 1;
+            }
+        }
+
         @media (max-width: 768px) {
 
             .btn-admin-primary,
             .btn-admin-secondary {
                 padding: 12px 20px;
                 font-size: 16px;
-                /* Prevent zoom on iOS */
             }
         }
 
@@ -617,6 +625,12 @@
                         </div>
 
                         <div class="card-body-luxury">
+                            <!-- Scanner Status Indicator -->
+                            <div id="scanner-status" class="alert alert-info mb-3" style="display: none;">
+                                <i class="fas fa-plug me-2"></i>
+                                <span id="scanner-status-text">Scanner hardware siap</span>
+                            </div>
+
                             <!-- Tabs untuk pilihan verifikasi -->
                             <div class="verification-tabs">
                                 <button class="tab-button active" data-tab="scan-tab">
@@ -654,12 +668,28 @@
 
                             <!-- Tab Input Manual -->
                             <div id="manual-tab" class="tab-content">
+                                <div class="alert alert-info mb-3">
+                                    <i class="fas fa-info-circle me-2"></i>
+                                    <strong>Untuk ScanLogic CS-700:</strong> Arahkan scanner ke input field below atau langsung scan - data akan otomatis terdeteksi.
+                                </div>
+                                
                                 <form id="manual-verification-form">
                                     @csrf
                                     <div class="form-group">
-                                        <label for="qr-code-input">Kode QR Tiket</label>
+                                        <label for="qr-code-input">
+                                            <i class="fas fa-barcode me-2"></i>Kode QR Tiket
+                                            <small class="text-warning ms-2">(Auto-detect untuk scanner hardware)</small>
+                                        </label>
                                         <input type="text" name="qr_code" id="qr-code-input" class="form-control"
-                                            placeholder="Masukkan kode QR (contoh: ICA-XXXXX-XXXXX)" required>
+                                               placeholder="Scan QR code dengan ScanLogic CS-700 atau input manual (contoh: ICA-ABC-1234)"
+                                               required
+                                               autocomplete="off"
+                                               autocorrect="off"
+                                               autocapitalize="off"
+                                               spellcheck="false">
+                                        <small class="form-text text-muted">
+                                            Scanner hardware akan otomatis terdeteksi ketika menscan langsung ke field ini.
+                                        </small>
                                     </div>
                                     <button type="submit" class="btn btn-admin-primary w-100 mt-2">
                                         <i class="fas fa-check me-2"></i> Verifikasi & Check In
@@ -692,6 +722,8 @@
         let scannerActive = false;
         let videoStream = null;
         let scanAnimationFrame = null;
+        let lastKeyTime = 0;
+        let scannerBuffer = '';
 
         // Tab functionality
         document.querySelectorAll('.tab-button').forEach(button => {
@@ -708,24 +740,86 @@
                 // Stop scanner if switching to manual tab
                 if (tabId === 'manual-tab') {
                     stopCameraScanner();
+                    // Auto-focus ke input field
+                    setTimeout(() => {
+                        document.getElementById('qr-code-input').focus();
+                    }, 100);
                 }
             });
         });
 
-        // Scanner functionality - tambahkan touch event untuk mobile
+        // Scanner functionality
         document.getElementById('start-scanner').addEventListener('click', startCameraScanner);
-        document.getElementById('start-scanner').addEventListener('touchend', startCameraScanner); // untuk touch devices
+        document.getElementById('start-scanner').addEventListener('touchend', startCameraScanner);
         document.getElementById('stop-scanner').addEventListener('click', stopCameraScanner);
-        document.getElementById('stop-scanner').addEventListener('touchend', stopCameraScanner); // untuk touch devices
+        document.getElementById('stop-scanner').addEventListener('touchend', stopCameraScanner);
 
         // Manual verification form
         document.getElementById('manual-verification-form').addEventListener('submit', function (e) {
             e.preventDefault();
             const qrCode = document.getElementById('qr-code-input').value.trim();
             if (qrCode) {
-                verifyQRCode(qrCode);
+                verifyQRCode(qrCode, 'manual');
             }
         });
+
+        // ✅ HARDWARE SCANNER DETECTION (ScanLogic CS-700)
+        document.addEventListener('keydown', function(event) {
+            const now = Date.now();
+            const timeSinceLastKey = now - lastKeyTime;
+            
+            // Reset buffer jika waktu antara input terlalu lama (barcode scanner biasanya cepat)
+            if (timeSinceLastKey > 150) {
+                scannerBuffer = '';
+            }
+            
+            lastKeyTime = now;
+            
+            // Handle Enter key (end of scan) - typical for barcode scanners
+            if (event.key === 'Enter' && scannerBuffer.length > 0) {
+                event.preventDefault();
+                
+                // Show scanner detection
+                showScannerStatus(`🔍 Scanner hardware terdeteksi: ${scannerBuffer}`, 'warning');
+                
+                console.log('🔍 HARDWARE SCANNER DETECTED:', scannerBuffer);
+                verifyQRCode(scannerBuffer, 'hardware');
+                scannerBuffer = '';
+                return;
+            }
+            
+            // Accumulate characters (exclude special keys)
+            if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                scannerBuffer += event.key;
+            }
+        });
+
+        // Auto-focus untuk manual input tab
+        document.addEventListener('DOMContentLoaded', function() {
+            const manualInput = document.getElementById('qr-code-input');
+            if (manualInput) {
+                manualInput.focus();
+            }
+        });
+
+        // Scanner Status Functions
+        function showScannerStatus(message, type = 'info') {
+            const statusEl = document.getElementById('scanner-status');
+            const statusText = document.getElementById('scanner-status-text');
+            
+            if (!statusEl) return;
+            
+            statusText.textContent = message;
+            statusEl.className = `alert alert-${type} mt-3 scanner-status-pulse`;
+            statusEl.style.display = 'block';
+            
+            // Auto hide setelah 5 detik untuk info messages
+            if (type === 'info') {
+                setTimeout(() => {
+                    statusEl.style.display = 'none';
+                }, 5000);
+            }
+        }
 
         async function startCameraScanner() {
             console.log('Starting camera scanner...');
@@ -758,7 +852,7 @@
 
                 const video = document.createElement('video');
                 video.srcObject = videoStream;
-                video.setAttribute("playsinline", true); // Critical for iOS
+                video.setAttribute("playsinline", true);
                 video.setAttribute("autoplay", true);
                 video.setAttribute("muted", true);
                 video.style.width = "100%";
@@ -814,7 +908,7 @@
 
                         if (code) {
                             console.log('QR Code detected:', code.data);
-                            verifyQRCode(code.data);
+                            verifyQRCode(code.data, 'camera');
                             stopCameraScanner();
                             return;
                         }
@@ -872,10 +966,18 @@
             showErrorResult(errorMessage);
         }
 
-        function verifyQRCode(qrData) {
+        function verifyQRCode(qrData, source = 'manual') {
             if (!qrData || qrData.trim() === '') {
                 showErrorResult('QR Code tidak valid atau kosong');
                 return;
+            }
+
+            // Normalize QR code (untuk handle case sensitivity)
+            const normalizedQrCode = qrData.trim().toUpperCase();
+            
+            // Show scanner status untuk hardware
+            if (source === 'hardware') {
+                showScannerStatus(`🔄 Memproses scan: ${normalizedQrCode}`, 'info');
             }
 
             // Show loading state
@@ -883,6 +985,9 @@
             document.getElementById('success-result').style.display = 'none';
             document.getElementById('error-result').style.display = 'block';
             document.getElementById('error-message').textContent = 'Memverifikasi dan melakukan check-in...';
+
+            // Clear input field
+            document.getElementById('qr-code-input').value = '';
 
             fetch('{{ route("checkin") }}', {
                 method: 'POST',
@@ -892,28 +997,31 @@
                     'Accept': 'application/json'
                 },
                 body: JSON.stringify({
-                    qr_code: qrData.trim(),
-                    source: 'scanner'
+                    qr_code: normalizedQrCode,
+                    source: source
                 })
             })
-                .then(async response => {
-                    const data = await response.json();
-                    if (!response.ok) {
-                        throw new Error(data.message || 'Network error');
-                    }
-                    return data;
-                })
-                .then(data => {
-                    if (data.success) {
-                        showSuccessResult(data.registration, data.message);
-                    } else {
-                        showErrorResult(data.message || 'Verifikasi gagal');
-                    }
-                })
-                .catch(err => {
-                    console.error('Error:', err);
-                    showErrorResult(err.message || 'Terjadi kesalahan saat memverifikasi QR Code');
-                });
+            .then(async response => {
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.message || 'Network error');
+                }
+                return data;
+            })
+            .then(data => {
+                if (data.success) {
+                    showSuccessResult(data.registration, data.message);
+                    showScannerStatus('✅ Scan berhasil!', 'success');
+                } else {
+                    showErrorResult(data.message || 'Verifikasi gagal');
+                    showScannerStatus('❌ Scan gagal: ' + data.message, 'danger');
+                }
+            })
+            .catch(err => {
+                console.error('Error:', err);
+                showErrorResult(err.message || 'Terjadi kesalahan saat memverifikasi QR Code');
+                showScannerStatus('❌ Error: ' + err.message, 'danger');
+            });
         }
 
         function showSuccessResult(reg, message) {
@@ -933,9 +1041,6 @@
             document.getElementById('success-result').style.display = 'block';
             document.getElementById('error-result').style.display = 'none';
             document.getElementById('result-container').style.display = 'block';
-
-            // Clear manual input form
-            document.getElementById('qr-code-input').value = '';
 
             // Auto restart scanner setelah 5 detik
             setTimeout(() => {
@@ -993,6 +1098,9 @@
         // Cleanup on page unload
         window.addEventListener('beforeunload', stopCameraScanner);
         window.addEventListener('pagehide', stopCameraScanner);
+
+        // Initial scanner status
+        showScannerStatus('Scanner hardware siap - ScanLogic CS-700 compatible', 'info');
     </script>
 </body>
 

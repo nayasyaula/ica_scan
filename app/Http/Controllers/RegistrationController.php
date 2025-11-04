@@ -51,10 +51,13 @@ class RegistrationController extends Controller
         try {
             $qrCodePng = QrCode::format('png')
                 ->size(300)
+                ->margin(4) // ✅ Increased margin
+                ->errorCorrection('H') // ✅ High error correction
                 ->backgroundColor(255, 255, 255)
                 ->color(0, 0, 0)
-                ->margin(1)
                 ->generate($qrCodeString);
+
+            Log::info('🎯 QR CODE GENERATED: ' . $qrCodeString . ' | Length: ' . strlen($qrCodeString));
 
             // Simpan QR code sebagai file
             $qrFilename = 'qrcode-' . $qrCodeString . '.png';
@@ -81,32 +84,32 @@ class RegistrationController extends Controller
 
     // ✅ FALLBACK DENGAN QR CODE EXTERNAL
     private function sendEmailWithExternalQR($registration)
-{
-    try {
-        $qrData = urlencode($registration->qr_code);
-        $qrImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" . $qrData . "&format=png";
+    {
+        try {
+            $qrData = urlencode($registration->qr_code);
+            $qrImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" . $qrData . "&format=png";
 
-        Log::info('🌀 Fallback: Using external QR API');
+            Log::info('🌀 Fallback: Using external QR API');
 
-        // Gunakan view yang sama tapi dengan parameter QR external
-        $emailContent = view('emails.ticket-confirmation', [
-            'registration' => $registration,
-            'event' => $registration->event,
-            'qrImageUrl' => $qrImageUrl, // Kirim URL QR external
-            'isFallback' => true // Flag untuk fallback
-        ])->render();
+            // Gunakan view yang sama tapi dengan parameter QR external
+            $emailContent = view('emails.ticket-confirmation', [
+                'registration' => $registration,
+                'event' => $registration->event,
+                'qrImageUrl' => $qrImageUrl, // Kirim URL QR external
+                'isFallback' => true // Flag untuk fallback
+            ])->render();
 
-        Mail::send([], [], function ($message) use ($registration, $emailContent) {
-            $message->to($registration->email)
-                ->subject('Konfirmasi Pendaftaran - Indonesian Cat Association 2025')
-                ->html($emailContent);
-        });
+            Mail::send([], [], function ($message) use ($registration, $emailContent) {
+                $message->to($registration->email)
+                    ->subject('Konfirmasi Pendaftaran - Indonesian Cat Association 2025')
+                    ->html($emailContent);
+            });
 
-        Log::info('✅ FALLBACK EMAIL WITH EXTERNAL QR SENT');
-    } catch (\Exception $e) {
-        Log::error('❌ FALLBACK EMAIL FAILED: ' . $e->getMessage());
+            Log::info('✅ FALLBACK EMAIL WITH EXTERNAL QR SENT');
+        } catch (\Exception $e) {
+            Log::error('❌ FALLBACK EMAIL FAILED: ' . $e->getMessage());
+        }
     }
-}
     public function success(Registration $registration)
     {
         // TAMPILKAN QR CODE DI PAGE
@@ -158,14 +161,19 @@ class RegistrationController extends Controller
 
     public function checkIn(Request $request)
     {
+        Log::info('🔍 SCAN ATTEMPT - QR Code: ' . $request->qr_code . ' - Scanner: ' . $request->ip());
+
         $registration = Registration::with('event')->where('qr_code', $request->qr_code)->first();
 
         if (!$registration) {
+            Log::warning('❌ SCAN FAILED - QR not found: ' . $request->qr_code);
             return response()->json([
                 'success' => false,
                 'message' => 'QR Code tidak ditemukan.'
             ]);
         }
+
+        Log::info('✅ SCAN SUCCESS - Registration: ' . $registration->id);
 
         // Cek apakah sudah check-in
         if ($registration->is_checked_in) {
